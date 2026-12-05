@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Kalender Meja 2027 – Nabawi Herbal</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(ellipse at 50% 40%,#2e2f31 0%,#1b1b1c 60%,#111 100%);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#eee}
+#c{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;display:block}
+#c:active{cursor:grabbing}
+.top{position:fixed;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top,0px) + 12px) 14px 0;pointer-events:none}
+.top>*{pointer-events:auto}
+.ttl{font-size:13px;line-height:1.25;opacity:.9}.ttl b{display:block;font-size:15px;color:#9be86a}
+.bar{position:fixed;left:0;right:0;bottom:0;display:flex;flex-direction:column;align-items:center;gap:10px;padding:0 12px calc(env(safe-area-inset-bottom,0px) + 14px)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center}
+button,.pill{font:inherit;font-size:13px;color:#fff;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);border-radius:999px;padding:9px 14px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);cursor:pointer;text-decoration:none;white-space:nowrap}
+button:hover,.pill:hover{background:rgba(255,255,255,.2)}
+button.main{background:#1b8a45;border-color:#2fb865;font-weight:600;padding:11px 20px;font-size:14px}
+button.main:disabled{opacity:.35;cursor:default}
+.pill.on{background:#9be86a;color:#123;border-color:#9be86a;font-weight:600}
+#lbl{font-size:13px;min-width:132px;text-align:center;opacity:.85}
+#hint{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,.62);padding:14px 18px;border-radius:14px;font-size:13px;text-align:center;line-height:1.6;pointer-events:none;transition:opacity .8s;max-width:80vw}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="top">
+  <div class="ttl"><b>Kalender Meja 2027</b>Nabawi Herbal · preview desain</div>
+  <div class="row">
+    <a class="pill" id="v13" href="?v=13">13 lembar</a>
+    <a class="pill" id="v8" href="?v=8">8 lembar</a>
+  </div>
+</div>
+<div id="hint">Geser untuk memutar · cubit / scroll untuk zoom<br>Ketuk lembar atau tombol untuk membalik</div>
+<div class="bar">
+  <div class="row">
+    <button class="main" id="prev">◀ Sebelumnya</button>
+    <span id="lbl"></span>
+    <button class="main" id="next">Berikutnya ▶</button>
+  </div>
+  <div class="row">
+    <button data-view="3d">3D</button>
+    <button data-view="f">Depan (datar)</button>
+    <button data-view="b">Belakang (datar)</button>
+    <button id="snd">🔊</button>
+    <button id="fs">⛶</button>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=s=>document.querySelector(s);
+const VER=new URLSearchParams(location.search).get('v')==='8'?8:13;
+$('#v'+VER).classList.add('on');
+const P=n=>String(n).padStart(2,'0');
+/* Konfigurasi: setiap lembar = [halaman depan, halaman belakang] (nomor halaman PDF, 0 = kosong) */
+const CFG={
+  13:{d:'img/v13/p-',sheets:[[1,0]].concat(Array.from({length:12},(_,i)=>[2+2*i,3+2*i]))},
+  8:{d:'img/v8/p-',sheets:Array.from({length:8},(_,i)=>[1+2*i,2+2*i])}
+}[VER];
+const N=CFG.sheets.length;
+
+/* Ukuran (cm) */
+const W=21.5,H=15,WB=22.3,HB=17.8,A=0.21,SA=Math.sin(A),CA=Math.cos(A),APEX=HB*CA,DZ=0.06,SEG=14;
+
+const cv=$('#c');
+const renderer=new THREE.WebGLRenderer({canvas:cv,antialias:true,alpha:true});
+renderer.outputEncoding=THREE.sRGBEncoding;
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+const scene=new THREE.Scene();
+const cam=new THREE.PerspectiveCamera(32,1,1,400);
+scene.add(new THREE.AmbientLight(0xffffff,.22));
+const l1=new THREE.DirectionalLight(0xffffff,.32);l1.position.set(-30,50,40);scene.add(l1);
+const l2=new THREE.DirectionalLight(0xffffff,.2);l2.position.set(30,40,-40);scene.add(l2);
+
+function paperTex(rx,ry){
+  const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d');
+  g.fillStyle='#f1eee6';g.fillRect(0,0,256,256);
+  for(let i=0;i<5000;i++){g.fillStyle='rgba('+(Math.random()<.5?'120,110,90':'255,255,255')+','+Math.random()*.1+')';g.fillRect(Math.random()*256,Math.random()*256,1.4,1.4);}
+  const t=new THREE.CanvasTexture(c);t.encoding=THREE.sRGBEncoding;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(rx,ry);return t;
+}
+const blankTex=paperTex(1,1),boardTex=paperTex(6,5);
+const mk=(side)=>new THREE.MeshLambertMaterial({color:0xe6e2d8,emissive:0xffffff,emissiveIntensity:.62,side});
+function setTex(m,t){m.map=t;m.emissiveMap=t;m.color.set(0xffffff);m.needsUpdate=true;}
+
+/* Papan penyangga (A-frame) */
+const bm=new THREE.MeshLambertMaterial({color:0xffffff,map:boardTex,emissive:0xffffff,emissiveMap:boardTex,emissiveIntensity:.5});
+[1,-1].forEach(dir=>{
+  const m=new THREE.Mesh(new THREE.BoxGeometry(WB,HB,.14),bm);
+  m.position.set(0,APEX-CA*HB/2-SA*.07,dir*(SA*HB/2)-dir*CA*.07);
+  m.rotation.x=-dir*A;scene.add(m);
+});
+const sh=new THREE.Shape();sh.moveTo(0,APEX);sh.lineTo(SA*HB,0);sh.lineTo(-SA*HB,0);sh.closePath();
+const gm=new THREE.MeshLambertMaterial({color:0x8a8c88,side:THREE.DoubleSide});
+[-1,1].forEach(s=>{const g=new THREE.Mesh(new THREE.ShapeGeometry(sh),gm);g.rotation.y=Math.PI/2;g.position.x=s*(WB/2-.08);scene.add(g);});
+
+/* Spiral kawat */
+const R=Math.max(N*DZ+.38,.62);
+const ringM=new THREE.MeshPhongMaterial({color:0xd5d8da,specular:0xffffff,shininess:90});
+for(let i=0;i<19;i++){
+  const r=new THREE.Mesh(new THREE.TorusGeometry(R,.075,10,28),ringM);
+  r.rotation.y=Math.PI/2;r.position.set(-W/2+1.1+(W-2.2)*i/18,APEX+.05,0);scene.add(r);
+}
+
+/* Bayangan lantai */
+(function(){
+  const c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d');
+  const gr=g.createRadialGradient(64,64,4,64,64,64);gr.addColorStop(0,'rgba(0,0,0,.65)');gr.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle=gr;g.fillRect(0,0,128,128);
+  const m=new THREE.Mesh(new THREE.PlaneGeometry(46,26),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(c),transparent:true,depthWrite:false}));
+  m.rotation.x=-Math.PI/2;m.position.y=.02;scene.add(m);
+})();
+
+/* Lembar */
+const sheets=[],pickables=[];
+for(let i=0;i<N;i++){
+  const pos=new Float32Array((SEG+1)*6),uf=new Float32Array((SEG+1)*4),ub=new Float32Array((SEG+1)*4),idx=[];
+  for(let r=0;r<=SEG;r++)for(let c=0;c<2;c++){const k=(r*2+c)*2;uf[k]=c;uf[k+1]=1-r/SEG;ub[k]=1-c;ub[k+1]=1-r/SEG;}
+  for(let r=0;r<SEG;r++){const a=r*2;idx.push(a,a+2,a+1,a+2,a+3,a+1);}
+  const pa=new THREE.BufferAttribute(pos,3);pa.setUsage(THREE.DynamicDrawUsage);
+  const na=new THREE.BufferAttribute(new Float32Array(pos.length),3);
+  const g=new THREE.BufferGeometry();g.setAttribute('position',pa);g.setAttribute('normal',na);g.setAttribute('uv',new THREE.BufferAttribute(uf,2));g.setIndex(idx);
+  const g2=new THREE.BufferGeometry();g2.setAttribute('position',pa);g2.setAttribute('normal',na);g2.setAttribute('uv',new THREE.BufferAttribute(ub,2));g2.setIndex(idx);
+  const mf=new THREE.Mesh(g,mk(THREE.FrontSide)),mb=new THREE.Mesh(g2,mk(THREE.BackSide));
+  mf.userData.i=mb.userData.i=i;mf.frustumCulled=mb.frustumCulled=false;
+  scene.add(mf,mb);pickables.push(mf,mb);
+  sheets.push({i,g,g2,pa,na,mf,mb,p:0,tp:0,loaded:false});
+}
+const ease=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
+function pose(s){
+  const p=s.p,e=ease(p),psi=A+(2*Math.PI-2*A)*e,lag=Math.sin(Math.PI*p);
+  const oF=(N-s.i)*DZ+.03,oR=(s.i+1)*DZ+.03;
+  let y=APEX+SA*(oF*(1-e)+oR*e),z=CA*(oF*(1-e)-oR*e);
+  const ds=H/SEG,a=s.pa.array;
+  for(let r=0;r<=SEG;r++){
+    for(let c=0;c<2;c++){const k=(r*2+c)*3;a[k]=(c-.5)*W;a[k+1]=y;a[k+2]=z;}
+    const ang=psi+lag*(r+.5)/SEG;y-=Math.cos(ang)*ds;z+=Math.sin(ang)*ds;
+  }
+  s.pa.needsUpdate=true;s.g.computeVertexNormals();s.na.needsUpdate=true;
+  s.g.computeBoundingSphere();s.g2.computeBoundingSphere();
+}
+
+/* Tekstur: dimuat bertahap agar ringan di HP */
+const loader=new THREE.TextureLoader(),aniso=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+let need=true;
+function ensure(i){
+  const s=sheets[i];if(!s||s.loaded)return;s.loaded=true;
+  [[s.mf,CFG.sheets[i][0]],[s.mb,CFG.sheets[i][1]]].forEach(([m,n])=>{
+    if(!n){setTex(m.material,blankTex);return;}
+    loader.load(CFG.d+P(n)+'.jpg',t=>{t.encoding=THREE.sRGBEncoding;t.anisotropy=aniso;setTex(m.material,t);need=true;});
+  });
+}
+
+/* Kamera orbit */
+const S={th:-.35,ph:1.4,r:70},T={th:-.35,ph:1.4,r:70},TG=new THREE.Vector3(0,9.6,0);
+const clampR=r=>Math.min(160,Math.max(14,r));
+function fit(flat){
+  const tf=Math.tan(cam.fov*Math.PI/360),as=cam.aspect;
+  return flat?Math.max(W*1.08/(2*tf*as),H*1.2/(2*tf)):Math.max(W*1.45/(2*tf*as),HB*1.7/(2*tf));
+}
+function camUpdate(){
+  S.th+=(T.th-S.th)*.12;S.ph+=(T.ph-S.ph)*.12;S.r+=(T.r-S.r)*.12;
+  const sp=Math.sin(S.ph);
+  cam.position.set(TG.x+S.r*sp*Math.sin(S.th),TG.y+S.r*Math.cos(S.ph),TG.z+S.r*sp*Math.cos(S.th));
+  cam.lookAt(TG);
+  return Math.abs(T.th-S.th)+Math.abs(T.ph-S.ph)+Math.abs(T.r-S.r)>1e-3;
+}
+const nearest=(v,b)=>b+2*Math.PI*Math.round((v-b)/(2*Math.PI));
+function view(m){
+  if(m==='f'){T.th=nearest(S.th,0);T.ph=1.36;T.r=fit(true);}
+  else if(m==='b'){T.th=nearest(S.th,Math.PI);T.ph=1.36;T.r=fit(true);}
+  else{T.th=nearest(S.th,-.35);T.ph=1.4;T.r=fit(false);}
+}
+
+/* Input */
+const pts=new Map();let down=null,pd=0;
+const dist=()=>{const a=[...pts.values()];return Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);};
+cv.addEventListener('pointerdown',e=>{
+  cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pts.size===1)down={t:performance.now(),m:0};else{down=null;pd=dist();}
+  hideHint();
+});
+cv.addEventListener('pointermove',e=>{
+  const p=pts.get(e.pointerId);if(!p)return;
+  const dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;
+  if(pts.size===1){T.th-=dx*.007;T.ph=Math.min(1.62,Math.max(.25,T.ph-dy*.006));if(down)down.m+=Math.abs(dx)+Math.abs(dy);}
+  else if(pts.size===2){const d=dist();if(pd)T.r=clampR(T.r*pd/d);pd=d;}
+  need=true;
+});
+const end=e=>{
+  if(down&&down.m<8&&performance.now()-down.t<400&&e.type==='pointerup')tap(e);
+  pts.delete(e.pointerId);pd=0;if(pts.size!==1)down=null;
+};
+cv.addEventListener('pointerup',end);cv.addEventListener('pointercancel',end);
+cv.addEventListener('wheel',e=>{e.preventDefault();T.r=clampR(T.r*Math.exp(e.deltaY*.0012));need=true;hideHint();},{passive:false});
+
+const ray=new THREE.Raycaster(),m2=new THREE.Vector2();
+function tap(e){
+  const r=cv.getBoundingClientRect();
+  m2.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);
+  ray.setFromCamera(m2,cam);
+  const h=ray.intersectObjects(pickables,false)[0];
+  if(h)go(h.object.userData.i>=k?1:-1);
+}
+
+/* Balik lembar */
+let k=0;
+function go(d){
+  const nk=Math.min(N,Math.max(0,k+d));if(nk===k)return;
+  k=nk;sheets.forEach((s,i)=>s.tp=i<k?1:0);
+  for(let i=Math.max(0,k-1);i<=Math.min(N-1,k+3);i++)ensure(i);
+  whoosh();ui();need=true;hideHint();
+}
+function ui(){
+  $('#prev').disabled=k===0;$('#next').disabled=k===N;
+  $('#lbl').textContent=k===0?'Cover · '+N+' lembar':'Dibalik '+k+' dari '+N;
+}
+$('#prev').onclick=()=>go(-1);$('#next').onclick=()=>go(1);
+document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{view(b.dataset.view);need=true;});
+addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key===' ')go(1);if(e.key==='ArrowLeft')go(-1);});
+$('#fs').onclick=()=>{const d=document;if(d.fullscreenElement)d.exitFullscreen();else if(d.documentElement.requestFullscreen)d.documentElement.requestFullscreen();};
+if(!document.documentElement.requestFullscreen)$('#fs').style.display='none';
+
+/* Suara kertas (sintetis) */
+let AC=null,snd=true;
+$('#snd').onclick=()=>{snd=!snd;$('#snd').textContent=snd?'🔊':'🔇';};
+function whoosh(){
+  if(!snd)return;
+  try{
+    AC=AC||new(window.AudioContext||window.webkitAudioContext)();
+    const n=AC.sampleRate*.32|0,b=AC.createBuffer(1,n,AC.sampleRate),d=b.getChannelData(0);
+    for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(Math.sin(Math.PI*i/n),2);
+    const s=AC.createBufferSource();s.buffer=b;
+    const f=AC.createBiquadFilter();f.type='bandpass';f.frequency.value=2400;f.Q.value=.6;
+    const g=AC.createGain();g.gain.value=.18;
+    s.connect(f);f.connect(g);g.connect(AC.destination);s.start();
+  }catch(_){}
+}
+let hid=false;
+function hideHint(){if(hid)return;hid=true;$('#hint').style.opacity=0;}
+setTimeout(hideHint,6000);
+
+/* Loop */
+function resize(){
+  const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);
+  cam.aspect=w/h;cam.updateProjectionMatrix();need=true;
+}
+addEventListener('resize',resize);resize();
+S.r=T.r=fit(false);
+sheets.forEach(pose);for(let i=0;i<=3;i++)ensure(i);ui();
+let last=performance.now();
+function loop(now){
+  const dt=Math.min(.05,(now-last)/1000);last=now;let ch=false;
+  for(const s of sheets){
+    if(s.p!==s.tp){const d=dt/.95;s.p=s.tp>s.p?Math.min(s.tp,s.p+d):Math.max(s.tp,s.p-d);pose(s);ch=true;}
+  }
+  if(camUpdate())ch=true;
+  if(ch||need){renderer.render(scene,cam);need=false;}
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
